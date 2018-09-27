@@ -1,0 +1,357 @@
+NAME
+       ntfs-3g.usermap - NTFS Building a User Mapping File
+
+SYNOPSIS
+       ntfs-3g.usermap windows-system-device [other-ntfs-device...]
+
+       Where windows-system-device is the device containing the Windows system whose users are to
+       be mapped to current Linux system.
+
+       And other-ntfs-device is another device containing files which are to be accessed both  by
+       the Windows mentioned above and current Linux system.
+
+       the  ntfs-3g.usermap  command must be started as root, and the designated devices must not
+       be mounted.
+
+       Typing ntfs-3g.usermap with no args will display a summary of command arguments.
+
+DESCRIPTION
+       ntfs-3g.usermap creates the file defining the mapping of Windows accounts to Linux  logins
+       for users who owns files which should be visible from both Windows and Linux.
+
+       It  relies  on  existing files which were created on Windows, trying to locate significant
+       files and asking which Linux user or group should own them. When a Linux owner or group is
+       requested, the reply may be :
+
+       - the uid or gid (numeric or symbolic) of Linux owner or group of the file.
+	      In that situation, no more file with the same Windows owner will be selected.
+       - or no answer, when not able to define the owner or group.
+	      In  that	situation  another  file  owned  by the same Windows user or group may be
+	      selected later so that a mapping can be defined.
+
+       The mappings for standard Windows users,  such  as  "Administrator"  or	"All  Users"  are
+       defined implicitly. As a consequence a user mapping should never be defined as Linux root.
+
+       When there are no more significant files, ntfs-3g.usermap create the mapping file into the
+       file UserMapping in the current directory. This file has to be moved to the hidden  direc-
+       tory  .NTFS-3G  in  the root of all the NTFS file systems to be shared between Windows and
+       Linux. This requires the file system to be mounted, but the created file will not be taken
+       into account if not present at mount time, which means the file system has to be unmounted
+       and mounted again for the new mapping file to be taken into account.
+
+OPTIONS
+       No option is defined for ntfs-3g.usermap.
+
+EXAMPLES
+       Map the users defined on the Windows system present on /dev/sda1 :
+
+	      ntfs-3g.usermap /dev/sda1
+
+       A  detailed  example,  with   screen   displays	 is   available   on   http://pagesperso-
+       orange.fr/b.andre/usermap.html
+
+EXIT CODES
+       ntfs-3g.usermap	exits with a value of 0 when no error was detected, and with a value of 1
+       when an error was detected.
+
+KNOWN ISSUES
+       Please see
+
+	      http://www.tuxera.com/community/ntfs-3g-faq/
+
+       for common questions and known issues.  If you would find a new one in the latest  release
+       of  the	software  then	please send an email describing it in detail. You can contact the
+       development team on the ntfs-3g-devel@lists.sf.net address.
+
+AUTHORS
+       ntfs-3g.secaudit has been developed by Jean-Pierre Andre.
+
+command name:ntfscluster
+
+NFS (Network File System) is the most widely server to provide files over network. With NFS server we can share folders over the network and allowed clients or system can access those shared folders and can use them in their applications. When it comes to the production environment then we should configure nfs server in high availability to rule out the single point of failure.
+
+In this article we will discuss how we can configure nfs server high availability clustering(active-passive) with pacemaker on CentOS 7 or RHEL 7
+
+
+ 
+Following are my lab details that I have used for this article,
+
+NFS Server 1 (nfs1.example.com) – 192.168.1.40 – Minimal CentOS 7 / RHEL 7
+NFS Server 2 (nfs2.example.com) – 192.168.1.50 – Minimal CentOS 7 / RHEL 7
+NFS Server VIP – 192.168.1.51
+Firewall enabled
+SELinux enabled
+Refer the below steps to configure NFS Server active-passive clustering on CentOS 7 / RHEL 7
+
+Step:1 Set Host name on both nfs servers and update /etc/hosts file
+
+Login to both nfs servers and set the hostname as “nfs1.example.com” and “nfs2.example.com” respectively using hostnamectl command, Example is shown below
+
+~]# hostnamectl set-hostname "nfs1.example.com"
+~]# exec bash
+Update the /etc/hosts file on both nfs servers,
+
+192.168.1.40  nfs1.example.com
+192.168.1.50  nfs2.example.com
+Step:2 Update both nfs servers and install pcs packages
+
+Use below ‘yum update’ command to apply all the updates on both nfs servers and then reboot once.
+
+~]# yum update && reboot
+Install pcs and fence-agent packages on both nfs servers,
+
+[root@nfs1 ~]# yum install -y pcs fence-agents-all
+[root@nfs2 ~]# yum install -y pcs fence-agents-all
+Once the pcs and fencing agents’s packages are installed then allow pcs related ports in OS firewall from both the nfs servers,
+
+~]# firewall-cmd --permanent --add-service=high-availability
+~]# firewall-cmd --reload
+Now Start and enable pcsd service on both nfs nodes using beneath commands,
+
+~]# systemctl enable pcsd
+~]# systemctl start  pcsd
+Step:3 Authenticate nfs nodes and form a cluster
+
+Set the password to hacluster user, pcsd service will use this user to get the cluster nodes authenticated, so let’s first set the password to hacluster user on both the nodes,
+
+[root@nfs1 ~]# echo "enter_password" | passwd --stdin hacluster
+[root@nfs2 ~]# echo "enter_password" | passwd --stdin hacluster
+Now authenticate the Cluster nodes, In our case nfs2.example.com will be authenticated on nfs1.example.com, run the below pcs cluster command on “nfs1”
+
+[root@nfs1 ~]# pcs cluster auth nfs1.example.com nfs2.example.com
+Username: hacluster
+Password:
+nfs1.example.com: Authorized
+nfs2.example.com: Authorized
+[root@nfs1 ~]#
+Now its time to form a cluster with the name “nfs_cluster” and add both nfs nodes to it. Run below “pcs cluster setup” command from any nfs node,
+
+[root@nfs1 ~]# pcs cluster setup --start --name nfs_cluster nfs1.example.com nfs2.example.com
+Enable pcs cluster service on both the nodes so that nodes will join the cluster automatically after reboot. Execute below command from either of nfs node,
+
+[root@nfs1 ~]# pcs cluster enable --all
+nfs1.example.com: Cluster Enabled
+nfs2.example.com: Cluster Enabled
+[root@nfs1 ~]#
+Step:4 Define Fencing device for each cluster node.
+
+Fencing is the most important part of a cluster, if any of the node goes faulty then fencing device will remove that node from the cluster. In Pacemaker fencing is defined using Stonith (Shoot The Other Node In The Head) resource.
+
+In this tutorial we are using a shared disk of size 1 GB (/dev/sdc) as a fencing device. Let’s first find out the id of /dev/sdc disk
+
+[root@nfs1 ~]# ls -l /dev/disk/by-id/
+disk-id-linux-command
+
+Note down the id of disk /dev/sdc as we will it in “pcs stonith” command.
+
+Now run below “pcs stonith” command from either of the node to create fencing device(disk_fencing)
+
+[root@nfs1 ~]# pcs stonith create disk_fencing fence_scsi pcmk_host_list="nfs1.example.com nfs2.example.com" pcmk_monitor_action="metadata" pcmk_reboot_action="off" devices="/dev/disk/by-id/wwn-0x6001405e49919dad5824dc2af5fb3ca0" meta provides="unfencing"
+[root@nfs1 ~]#
+Verify the status of stonith using below command,
+
+[root@nfs1 ~]# pcs stonith show
+ disk_fencing   (stonith:fence_scsi):   Started nfs1.example.com
+[root@nfs1 ~]#
+Run “pcs status” command to view status of cluster
+
+[root@nfs1 ~]# pcs status
+Cluster name: nfs_cluster
+Stack: corosync
+Current DC: nfs2.example.com (version 1.1.16-12.el7_4.7-94ff4df) - partition with quorum
+Last updated: Sun Mar  4 03:18:47 2018
+Last change: Sun Mar  4 03:16:09 2018 by root via cibadmin on nfs1.example.com
+
+
+[root@nfs1 ~]# fdisk /dev/sdb
+Create-Partition-sdb
+
+Run the partprobe command on both nodes and reboot once.
+
+~]# partprobe
+Now format “/dev/sdb1” as xfs file system
+
+[root@nfs1 ~]# mkfs.xfs /dev/sdb1
+meta-data=/dev/sdb1              isize=256    agcount=4, agsize=655296 blks
+         =                       sectsz=512   attr=2, projid32bit=1
+         =                       crc=0        finobt=0
+data     =                       bsize=4096   blocks=2621184, imaxpct=25
+         =                       sunit=0      swidth=0 blks
+naming   =version 2              bsize=4096   ascii-ci=0 ftype=0
+log      =internal log           bsize=4096   blocks=2560, version=2
+         =                       sectsz=512   sunit=0 blks, lazy-count=1
+realtime =none                   extsz=4096   blocks=0, rtextents=0
+[root@nfs1 ~]#
+Create mount point for this file system on both the nodes,
+
+[root@nfs1 ~]# mkdir /nfsshare
+[root@nfs2 ~]# mkdir /nfsshare
+Step:6 Configure all required NFS resources on Cluster Nodes
+
+Followings are the required NFS resources:
+
+Filesystem resource
+nfsserver resource
+exportfs resource
+IPaddr2 floating IP address resource
+For Filesystem resource, we need a shared storage among the cluster nodes, we have already created partition on the shared disk (/dev/sdb1) in above steps, so we will use that partition. Use below “pcs resource create” command to define Filesystem resource from any of the node,
+
+[root@nfs1 ~]# pcs resource create nfsshare Filesystem device=/dev/sdb1  directory=/nfsshare fstype=xfs --group nfsgrp
+[root@nfs1 ~]#
+In above command we have defined NFS filesystem as “nfsshare” under the group “nfsgrp“. Now onwards all nfs resources will created under the group nfsgrp.
+
+Create nfsserver resource with name ‘nfsd‘ using the below command,
+
+[root@nfs1 ~]# pcs resource create nfsd nfsserver nfs_shared_infodir=/nfsshare/nfsinfo --group nfsgrp
+[root@nfs1 ~]#
+Create exportfs resource with the name “nfsroot”
+
+[root@nfs1 ~]#  pcs resource create nfsroot exportfs clientspec="192.168.1.0/24" options=rw,sync,no_root_squash directory=/nfsshare fsid=0 --group nfsgrp
+[root@nfs1 ~]#
+In the above command, clientspec indicates the allowed clients which can access the nfsshare
+
+Create NFS IPaddr2 resource using below command,
+
+[root@nfs1 ~]# pcs resource create nfsip IPaddr2 ip=192.168.1.51 cidr_netmask=24 --group nfsgrp
+[root@nfs1 ~]#
+Now view and verify the cluster using pcs status
+
+[root@nfs1 ~]# pcs status
+pcs-status-command-output
+
+Once you are done with NFS resources then allow nfs server ports in OS firewall from both nfs servers,
+
+~]# firewall-cmd --permanent --add-service=nfs
+~]#  firewall-cmd --permanent --add-service=mountd
+~]#  firewall-cmd --permanent --add-service=rpc-bind
+~]#  firewall-cmd --reload
+Step:7 Try Mounting NFS share on Clients
+
+Now try mounting the nfs share using mount command, example is shown below
+
+[root@localhost ~]# mkdir /mnt/nfsshare
+[root@localhost ~]# mount 192.168.1.51:/ /mnt/nfsshare/
+[root@localhost ~]# df -Th /mnt/nfsshare
+Filesystem     Type  Size  Used Avail Use% Mounted on
+192.168.1.51:/ nfs4   10G   32M   10G   1% /mnt/nfsshare
+[root@localhost ~]#
+[root@localhost ~]# cd /mnt/nfsshare/
+[root@localhost nfsshare]# ls
+nfsinfo
+[root@localhost nfsshare]#
+For Cluster testing, stop the cluster service on any of the node and see whether nfsshare is accessible or not. Let’s assume I am going stop cluster service on “nfs1.example.com”
+
+[root@nfs1 ~]# pcs cluster stop
+Stopping Cluster (pacemaker)...
+Stopping Cluster (corosync)...
+[root@nfs1 ~]#
+Now go to client machine and see whether nfsshare is still accessible, In my case I am still able to access it and able to create files on it.
+
+[root@localhost nfsshare]# touch test
+[root@localhost nfsshare]#
+Now enable the cluster service on “nfs1.example.com” using below command,
+
+[root@nfs1 ~]# pcs cluster start
+Starting Cluster...
+[root@nfs1 ~]#
+That’s all from this article, it confirms that we have successfully configured NFS active-passive clustering using pacemaker. Please do share your feedback and comments in the comments section below.
+
+Share
+0
+59
+0
+0
+Tags: NFS Server Clustering
+
+Next story
+How to Execute Linux Commands on Remote System over SSH
+Previous story
+10 Quick Tips About sudo command for Linux systems
+
+ 
+8 RESPONSES
+
+Comments8
+Pingbacks0
+Tomas  March 7, 2018 at 2:58 pm
+Amazing article! I haven’t had a chance to try it yet, but does it work with NFSv4?
+
+Reply
+Pradeep Kumar  March 8, 2018 at 12:56 am
+Yes Tomas, It will work with NFSv4
+
+Reply
+Tomas  March 9, 2018 at 2:30 pm
+Thanks to this article, I’ve managed to get the whole NFSv4 pacemaker cluster deployed via Puppet.
+
+One small thing, you did group the resources together, but you didn’t set any order. I had a problem where the nfsroot resource failed because the nfsshare was not yet available. I’ve configured ordering constraints to resolve it.
+
+Reply
+Antonius  March 8, 2018 at 7:15 am
+Hi,
+
+Is this type of fence devices works if i using another scenario such as app cluster?
+
+Reply
+Tomas  March 9, 2018 at 10:37 am
+It does work regardless of the service that is clustered.
+
+Reply
+Tomas  March 21, 2018 at 12:09 am
+I just noticed that you use a shared disk on VirtualBox.
+
+What happens when you actually try to fence a node manually? For example:
+
+# pcs stonith fence nfs2
+
+I cannot see anything here showing that you tested it, and that it worked. I don’t use VirtualBox therefore genuinely curious.
+
+Reply
+Pradeep Kumar  March 31, 2018 at 2:10 am
+Hi Tomas,
+
+‘pcs stonith fence’ command should fence the mentioned node
+
+Reply
+Daniel Cordero  May 8, 2018 at 5:23 pm
+Hello.
+
+How can I make this procedure plus cifs shares?
+
+Greetings.
+
+Reply
+LEAVE A REPLY
+
+Comment
+
+Name *
+
+Email *
+
+Website
+
+8  ×    =  sixteen
+ 
+FOLLOW:
+
+
+
+ 
+SUBSCRIBE TO NEWSLETTER
+
+ I consent to my submitted data being collected via this form*
+
+we respect your privacy and take protecting it seriously
+Follow Us On G+
+
+
+Most Popular Post
+
+ 
+How to Boot Ubuntu 18.04 / Debian 9 Server in Rescue (Single User mode) / Emergency Mode
+ 
+How to Install and Configure Nginx ‘Web Server’ on Ubuntu 18.04 / Debian 9
+ openSUSE-Leap15-Bootloader-Screen
+
+
